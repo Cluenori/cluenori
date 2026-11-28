@@ -346,6 +346,80 @@ describe("@cluenori/sdk", () => {
     }),
   )
 
+  it.effect("returning before 30 s resumes a visit; at 30 s it starts a new session and visit", () =>
+    Effect.gen(function* () {
+      for (const gap of [29_999, 30_000]) {
+        const w = world()
+        const cluenori = w.launch()
+        cluenori.screen("feed")
+        w.advance(1_000)
+        w.app().background()
+        w.advance(500)
+        // A repeated notification must not restart the timeout or count hidden time as visible.
+        w.app().background()
+        w.advance(gap - 500)
+        w.app().foreground()
+        w.advance(4_000)
+        cluenori.screen("card")
+        yield* Effect.promise(() => cluenori.shutdown())
+        const signals = w.server.taken()
+        const starts = signals.filter((signal) => signal["_tag"] === "session.started")
+        const ends = signals.filter((signal) => signal["_tag"] === "session.ended")
+        const visits = signals.filter((signal) => signal["_tag"] === "screen" && signal["screen"] === "feed")
+        const left = signals.filter((signal) => signal["_tag"] === "screen.left" && signal["screen"] === "feed")
+        const expired = gap === 30_000
+        assert.strictEqual(starts.length, expired ? 2 : 1)
+        assert.strictEqual(visits.length, starts.length)
+        assert.deepStrictEqual(
+          ends.map((signal) => signal["foregroundMs"]),
+          expired ? [1_000, 4_000] : [5_000],
+        )
+        assert.deepStrictEqual(
+          left.map((signal) => signal["visibleMs"]),
+          expired ? [1_000, 4_000] : [5_000],
+        )
+        for (const [index, visit] of visits.entries()) {
+          assert.strictEqual(visit["session"], starts[index]?.["session"])
+          assert.strictEqual(left[index]?.["visit"], visit["id"])
+        }
+        if (expired) {
+          assert.notStrictEqual(starts[0]?.["session"], starts[1]?.["session"])
+          assert.strictEqual(ends[0]?.["at"], "2026-10-27T12:00:31.000Z")
+        }
+      }
+    }),
+  )
+
+  it.effect("sign-out ends the identified session and keeps the next session anonymous across reloads", () =>
+    Effect.gen(function* () {
+      const w = world()
+      const cluenori = w.launch()
+      cluenori.identify("u_signed_in")
+      cluenori.screen("account")
+      w.advance(2_000)
+      cluenori.reset()
+      cluenori.track("signed_out")
+      yield* flushed(cluenori)
+      const signals = w.server.taken()
+      const ended = signals.find((signal) => signal["_tag"] === "session.ended")
+      const started = signals.findLast((signal) => signal["_tag"] === "session.started")
+      assert.include(ended, { user: "u_signed_in", foregroundMs: 2_000, session: signals[0]?.["session"] })
+      assert.isDefined(started)
+      assert.notStrictEqual(started?.["session"], ended?.["session"])
+      assert.deepStrictEqual(
+        signals.slice(4).map((signal) => [signal["_tag"], signal["user"], signal["session"]]),
+        ["session.started", "screen", "event"].map((tag) => [tag, undefined, started?.["session"]]),
+      )
+      const next = w.launch()
+      next.track("reloaded")
+      yield* flushed(next)
+      assert.include(w.server.taken().at(-1), { name: "reloaded" })
+      assert.isUndefined(w.server.taken().at(-1)?.["user"])
+      yield* Effect.promise(() => next.shutdown())
+      yield* Effect.promise(() => cluenori.shutdown())
+    }),
+  )
+
   it.effect("consent withdrawn drops what waits and records nothing more", () =>
     Effect.gen(function* () {
       const w = world()
@@ -665,13 +739,28 @@ describe("@cluenori/sdk", () => {
 
   it("a CLI's telemetry is off by DO_NOT_TRACK or its own setting, and says where it goes", () => {
     assert.deepStrictEqual(telemetryChoice({}), { _tag: "On" })
-    assert.deepStrictEqual(telemetryChoice({ DO_NOT_TRACK: "1" }), { _tag: "Off", because: "DO_NOT_TRACK" })
-    assert.deepStrictEqual(telemetryChoice({ DO_NOT_TRACK: "0" }), { _tag: "On" })
-    assert.deepStrictEqual(telemetryChoice({ CLUENORI_TELEMETRY: " OFF " }), {
-      _tag: "Off",
-      because: "CLUENORI_TELEMETRY",
-    })
-    assert.deepStrictEqual(telemetryChoice({ CLUENORI_TELEMETRY: "on" }), { _tag: "On" })
+    for (const value of ["1", "false", "anything"]) {
+      assert.deepStrictEqual(telemetryChoice({ DO_NOT_TRACK: value, CLUENORI_TELEMETRY: "on" }), {
+        _tag: "Off",
+        because: "DO_NOT_TRACK",
+      })
+    }
+    for (const value of ["", "0"]) {
+      assert.deepStrictEqual(telemetryChoice({ DO_NOT_TRACK: value }), { _tag: "On" })
+      assert.deepStrictEqual(telemetryChoice({ DO_NOT_TRACK: value, CLUENORI_TELEMETRY: "off" }), {
+        _tag: "Off",
+        because: "CLUENORI_TELEMETRY",
+      })
+    }
+    for (const value of ["0", "false", " OFF ", "No"]) {
+      assert.deepStrictEqual(telemetryChoice({ CLUENORI_TELEMETRY: value }), {
+        _tag: "Off",
+        because: "CLUENORI_TELEMETRY",
+      })
+    }
+    for (const value of ["", "on", "true", "1"]) {
+      assert.deepStrictEqual(telemetryChoice({ CLUENORI_TELEMETRY: value }), { _tag: "On" })
+    }
     assert.include(
       telemetryNotice("cluenori", "https://cluenori.example.com/api"),
       "https://cluenori.example.com, the Cluenori",
