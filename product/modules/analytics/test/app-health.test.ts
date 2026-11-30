@@ -189,13 +189,131 @@ const memory = (peakMegabytes: number, samples = 60) => ({
 })
 
 describe("health rules", () => {
-  it("calls peak memory higher at 1.25 times and 50 MB more", () => {
-    assert.deepStrictEqual(compareHealth(health({ memory: memory(250) }), health({ memory: memory(200) })).worse, [
-      "memory",
-    ])
-    assert.deepStrictEqual(compareHealth(health({ memory: memory(240) }), health({ memory: memory(200) })).worse, [])
-    // 1.5 times, but only 30 MB more: a small app's memory moves that much.
-    assert.deepStrictEqual(compareHealth(health({ memory: memory(90) }), health({ memory: memory(60) })).worse, [])
+  it("compares each launch kind only once both releases have 50 launches", () => {
+    const launch = (launches: number, firstFrameP95Ms: number) => ({
+      launches,
+      firstFrameP50Ms: firstFrameP95Ms / 2,
+      firstFrameP95Ms,
+    })
+    for (const kind of ["cold", "warm"] as const) {
+      const measure = kind === "cold" ? "coldLaunch" : "warmLaunch"
+      for (const [current, previous, compared, moved] of [
+        [undefined, launch(50, 200), 0, false],
+        [launch(50, 300), undefined, 0, false],
+        [launch(49, 300), launch(50, 200), 0, false],
+        [launch(50, 300), launch(49, 200), 0, false],
+        [launch(50, 300), launch(50, 200), 1, true],
+        [launch(50, 299), launch(50, 200), 1, false],
+      ] as const) {
+        const now = health(current === undefined ? {} : { [kind]: current })
+        const before = health(previous === undefined ? {} : { [kind]: previous })
+        assert.deepStrictEqual(compareHealth(now, before), {
+          worse: moved ? [measure] : [],
+          better: [],
+          compared,
+        })
+        assert.deepStrictEqual(compareHealth(before, now), {
+          worse: [],
+          better: moved ? [measure] : [],
+          compared,
+        })
+      }
+    }
+  })
+
+  it("compares peak memory in both directions with enough samples and both thresholds met", () => {
+    for (const [current, previous, compared, moved] of [
+      [undefined, memory(200), 0, false],
+      [memory(250), undefined, 0, false],
+      [memory(250, 49), memory(200), 0, false],
+      [memory(250), memory(200, 49), 0, false],
+      [memory(250, 50), memory(200, 50), 1, true],
+      [memory(500), memory(400), 1, true], // Exactly 1.25 times, over 50 MB more.
+      [memory(110), memory(60), 1, true], // Exactly 50 MB more, over 1.25 times.
+      [memory(490), memory(400), 1, false], // Enough bytes, not enough proportionally.
+      [memory(90), memory(60), 1, false], // Enough proportionally, not enough bytes.
+    ] as const) {
+      const now = health(current === undefined ? {} : { memory: current })
+      const before = health(previous === undefined ? {} : { memory: previous })
+      assert.deepStrictEqual(compareHealth(now, before), {
+        worse: moved ? ["memory"] : [],
+        better: [],
+        compared,
+      })
+      assert.deepStrictEqual(compareHealth(before, now), {
+        worse: [],
+        better: moved ? ["memory"] : [],
+        compared,
+      })
+    }
+  })
+
+  it("judges crashes and hangs by their rates, requiring all three thresholds in either direction", () => {
+    for (const kind of ["crashes", "hangs"] as const) {
+      for (const [count, sessions, before, beforeSessions, moved] of [
+        [5, 1000, 2, 1000, true], // Exactly five reports.
+        [4, 1000, 0, 1000, false], // Too few reports despite the large rate change.
+        [8, 1000, 4, 1000, true], // Exactly twice the rate.
+        [7, 1000, 4, 1000, false], // More than two per thousand, but less than twice.
+        [6, 2000, 1, 1000, true], // Exactly two per thousand more.
+        [5, 2000, 1, 1000, false], // More than twice, but less than two per thousand more.
+        [6, 1000, 8, 4000, true], // Fewer reports, but a higher rate.
+        [8, 4000, 3, 1000, false], // More reports, but a lower rate and no significant move.
+      ] as const) {
+        const now = health({
+          sessions,
+          diagnostics: { reports: 1, crashes: 0, hangs: 0, cpuExceptions: 0, diskWriteExceptions: 0, [kind]: count },
+        })
+        const earlier = health({
+          sessions: beforeSessions,
+          diagnostics: { reports: 1, crashes: 0, hangs: 0, cpuExceptions: 0, diskWriteExceptions: 0, [kind]: before },
+        })
+        assert.deepStrictEqual(compareHealth(now, earlier), {
+          worse: moved ? [kind] : [],
+          better: [],
+          compared: 2,
+        })
+        assert.deepStrictEqual(compareHealth(earlier, now), {
+          worse: [],
+          better: moved ? [kind] : [],
+          compared: 2,
+        })
+      }
+    }
+  })
+
+  it("requires diagnostics and 200 sessions from each release before comparing rates", () => {
+    const diagnostics = { reports: 1, crashes: 9, hangs: 7, cpuExceptions: 0, diskWriteExceptions: 0 }
+    for (const [current, previous, compared] of [
+      [health({}), health({ diagnostics }), 0],
+      [health({ diagnostics }), health({}), 0],
+      [health({ sessions: 199, diagnostics }), health({ diagnostics }), 0],
+      [health({ diagnostics }), health({ sessions: 199, diagnostics }), 0],
+      [health({ sessions: 200, diagnostics }), health({ sessions: 200, diagnostics }), 2],
+    ] as const) {
+      assert.deepStrictEqual(compareHealth(current, previous), { worse: [], better: [], compared })
+    }
+  })
+
+  it("distinguishes unmeasured, first, early and mature verdicts, with regressions taking precedence", () => {
+    const same = { worse: [], better: [], compared: 1 }
+    const better = { worse: [], better: ["memory"], compared: 1 } as const
+    const worse = { worse: ["hangs"], better: ["memory"], compared: 2 } as const
+    const launch = { launches: 1, firstFrameP50Ms: 100, firstFrameP95Ms: 200 }
+    for (const [current, comparison, ranMs, verdict] of [
+      [health({ sessions: 0 }), undefined, hour, "unmeasured"],
+      [health({ sessions: 0 }), worse, hour, "unmeasured"],
+      [health({ sessions: 0, cold: launch }), undefined, hour, "first"],
+      [health({ sessions: 0, warm: launch }), undefined, hour, "first"],
+      [health({}), undefined, hour, "first"],
+      [health({}), worse, 0, "worse"],
+      [health({}), better, hour - 1, "tooEarly"],
+      [health({}), { worse: [], better: [], compared: 0 }, 2 * hour, "tooEarly"],
+      [health({}), better, hour, "better"],
+      [health({}), same, hour, "same"],
+    ] as const) {
+      assert.strictEqual(healthVerdictOf(current, comparison, ranMs), verdict)
+    }
   })
 
   it("doesn't compare what too few launches, measurements or sessions measured", () => {
