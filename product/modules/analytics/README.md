@@ -78,6 +78,9 @@ answer, and the rules behind them are exported for clients that explain them.
 
 ## Decisions and constraints
 
+- **Trusts its host to authorize access to the project** and pass parsed query values, and Signals
+  to return data conforming to its schemas. This module reads that data; it does not authenticate
+  callers or ingest signals.
 - **A release is judged over everything kept of it,** as the Releases module judges operations: its
   whole span, not the period asked, beside the release before it of the same component and
   environment, first seen latest before it.
