@@ -130,7 +130,17 @@ describe("mutation commands", () => {
 
   it.effect("plans every source file once, with a tested file in each shard, and deduplicates selected packages", () =>
     Effect.gen(function* () {
-      const { run } = yield* workspace()
+      const { run, root } = yield* workspace()
+      const fs = yield* FileSystem.FileSystem
+      // An unused helper isn't a test entry point. Its import must not let the long, untested
+      // file seed a third shard whose mutants Stryker cannot measure.
+      yield* fs.writeFileString(`${root}/tools/src/c.ts`, "export {}\n".repeat(2_000))
+      yield* fs.writeFileString(`${root}/tools/test/unused-helper.ts`, 'import "../src/c.ts"\n')
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+      assert.strictEqual(
+        yield* spawner.exitCode(ChildProcess.make("git", ["add", "tools/test/unused-helper.ts"], { cwd: root })),
+        0,
+      )
       const { result, output } = yield* run(["plan", "--only", " tools,\ttools,, "])
       assert.isTrue(Result.isSuccess(result))
       const matrix = yield* Schema.decodeEffect(
