@@ -67,6 +67,7 @@ describe("Apple key files", () => {
         "",
         `unexpected\n${pem}`,
         `${pem}unexpected`,
+        `${pem.trim()}unexpected`,
         pem.replaceAll("PRIVATE KEY", "PUBLIC KEY"),
         "-----BEGIN PRIVATE KEY-----\n-----END PRIVATE KEY-----",
         pem.replace("dGVz", "!invalid!"),
@@ -76,6 +77,11 @@ describe("Apple key files", () => {
         const refused = yield* appleKeyOf(file, Option.none()).pipe(Effect.flip, Effect.provide(files(text)))
         assert.include(refused.message, "no private key in PEM")
       }
+      const unreadable = yield* appleKeyOf(file, Option.none()).pipe(
+        Effect.flip,
+        Effect.provide(Layer.mergeAll(Path.layer, FileSystem.layerNoop({}))),
+      )
+      assert.strictEqual(unreadable.message, `Couldn't read ${file}.`)
     }),
   )
 })
