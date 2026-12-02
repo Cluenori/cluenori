@@ -32,18 +32,16 @@ interface Changes {
 
 const pickedUp = "Apps pick it up within five minutes, when they next read their manifest."
 
-// What releases get from a policy, in a sentence.
-const effectOf = (policy: Pick<ComponentVersionPolicy, "minimum" | "recommended">) => {
+// The API's decoded policy always has a minimum, a recommendation, or both.
+const effectOf = (policy: ComponentVersionPolicy) => {
   const { minimum, recommended } = policy
   if (minimum !== undefined && (recommended === undefined || compareStoreVersions(recommended, minimum) <= 0)) {
     return `Releases below ${minimum} must update, to ${recommended ?? minimum}, in production.`
   }
-  if (minimum !== undefined && recommended !== undefined) {
+  if (minimum !== undefined) {
     return `Releases below ${minimum} must update; below ${recommended} they're offered ${recommended}, in production.`
   }
-  return recommended === undefined
-    ? "Releases aren't asked to update."
-    : `Releases below ${recommended} are offered ${recommended}, in production.`
+  return `Releases below ${recommended} are offered ${recommended}, in production.`
 }
 
 // The component's policy, if it has one.
