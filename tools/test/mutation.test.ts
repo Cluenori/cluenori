@@ -118,13 +118,34 @@ const toolsFloor = mutationTargets.find((target) => target.folder === "tools")?.
 describe("mutation commands", () => {
   it.effect("plans every nightly package when no selection is given", () =>
     Effect.gen(function* () {
-      const { run } = yield* workspace(nightlyFolders)
+      const { run, root } = yield* workspace(nightlyFolders)
+      const fs = yield* FileSystem.FileSystem
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+      // Generated source is tracked and loaded by tests too, but its generator is what we mutate.
+      yield* fs.writeFileString(`${root}/product/engines/phones/src/apple-models.ts`, "export {}\n")
+      yield* fs.writeFileString(
+        `${root}/product/engines/phones/test/models.test.ts`,
+        'import "../src/apple-models.ts"\n',
+      )
+      assert.strictEqual(
+        yield* spawner.exitCode(ChildProcess.make("git", ["add", "product/engines/phones"], { cwd: root })),
+        0,
+      )
       const { result, output } = yield* run(["plan"])
       assert.isTrue(Result.isSuccess(result))
       const matrix = yield* Schema.decodeEffect(
-        Schema.fromJsonString(Schema.Struct({ include: Schema.Array(Schema.Struct({ folder: Schema.String })) })),
+        Schema.fromJsonString(
+          Schema.Struct({ include: Schema.Array(Schema.Struct({ folder: Schema.String, mutate: Schema.String })) }),
+        ),
       )(output)
       assert.deepStrictEqual([...new Set(matrix.include.map((entry) => entry.folder))], nightlyFolders)
+      assert.deepStrictEqual(
+        matrix.include
+          .filter((entry) => entry.folder === "product/engines/phones")
+          .flatMap((entry) => entry.mutate.split(","))
+          .toSorted(),
+        ["src/a.ts", "src/b.ts", "src/c.ts"],
+      )
     }).pipe(Effect.provide(BunServices.layer)),
   )
 
@@ -351,6 +372,7 @@ describe("mutation commands", () => {
               { ...mutant("Survived"), location: { start: { line: 3, column: 8 } }, replacement: "x".repeat(100) },
             ],
           },
+          "src/b.ts": { mutants: [mutant("Survived")] },
         },
       })
       const { replacement: _, ...withoutReplacement } = mutant("Survived")
@@ -375,6 +397,7 @@ describe("mutation commands", () => {
           "- tools/src/a.ts:3:2 BooleanLiteral",
           `- tools/src/a.ts:3:8 BooleanLiteral: \`${"x".repeat(100)}\``,
           `- tools/src/a.ts:9:2 BooleanLiteral: \`${"x".repeat(99)}…\``,
+          "- tools/src/b.ts:1:1 BooleanLiteral: `false`",
           "- tools/src/z.ts:1:1 BooleanLiteral: `false`",
         ],
       )
