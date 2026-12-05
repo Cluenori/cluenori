@@ -109,6 +109,89 @@ describe("release detail command", () => {
         assert.notInclude(answer.output, "Its life:")
         assert.notInclude(answer.output, "0 runs")
         assert.notInclude(answer.output, "Compared with")
+        assert.notMatch(answer.output, /\n(?:Slower|Fails more|Faster|Fails less|New operations):/)
+      }
+    }),
+  )
+
+  it.effect("shows regressions before improvements with each operation's current and previous measurements", () =>
+    Effect.gen(function* () {
+      const compared = {
+        operation: "GET /notes",
+        count: 1200,
+        errors: 30,
+        p95Ms: 250,
+        previousCount: 800,
+        previousErrors: 40,
+        previousP95Ms: 125,
+      }
+      const answer = yield* run(args, () =>
+        Response.json({
+          ...detail,
+          summary: {
+            ...detail.summary,
+            count: 1200,
+            errors: 30,
+            previous: "1.3.0",
+            verdict: "worse",
+            slower: 1,
+            failingMore: 2,
+            newErrors: 3,
+          },
+          slower: [compared],
+          failingMore: [{ ...compared, operation: "POST /notes" }],
+          faster: [{ ...compared, operation: "GET /tags" }],
+          failingLess: [{ ...compared, operation: "DELETE /notes" }],
+          newOperations: ["POST /export", "GET /exports"],
+        }),
+      )
+      assert.strictEqual(answer.result._tag, "Success")
+      assert.include(answer.output, "Compared with 1.3.0. Worse: 1 slower, 2 failing more, 3 new errors.")
+      assert.deepStrictEqual(
+        answer.output
+          .split("\n")
+          .filter((line) => /^(Slower|Fails more|Faster|Fails less|New operations):$/.test(line)),
+        ["Slower:", "Fails more:", "Faster:", "Fails less:", "New operations:"],
+      )
+      for (const [title, operation] of [
+        ["Slower", "GET /notes"],
+        ["Fails more", "POST /notes"],
+        ["Faster", "GET /tags"],
+        ["Fails less", "DELETE /notes"],
+      ]) {
+        const section = answer.output.split(`\n${title}:\n`)[1]?.split("\n\n")[0] ?? ""
+        assert.deepStrictEqual(
+          section.split("\n").map((line) => line.trim().replace(/ +/g, " ")),
+          ["Operation p95 Was Errors Was Runs Was", `${operation} 250ms 125ms 2.5% 5% 1,200 800`],
+        )
+      }
+      assert.include(answer.output, "New operations:\nPOST /export\nGET /exports")
+    }),
+  )
+
+  it.effect("uses telemetry times before deploy and upload times and never invents incomplete counts", () =>
+    Effect.gen(function* () {
+      const store = { version: "1.4.0", buildNumber: "58", uploadedAt: from, stage: "testing" }
+      const cases = [
+        [
+          { firstSeen: from, lastSeen: to, deployedAt: from, store, count: 800, errors: 40 },
+          "1.4.0+58 of notes-api, 2026-10-17 08:00 UTC to 2026-10-17 10:40 UTC: 800 runs, 5% failed.",
+        ],
+        [
+          { firstSeen: from, deployedAt: to, store, count: 800 },
+          "1.4.0+58 of notes-api, deployed 2026-10-17 10:40 UTC: no telemetry yet.",
+        ],
+        [
+          { lastSeen: to, store, errors: 40 },
+          "1.4.0+58 of notes-api, uploaded 2026-10-17 08:00 UTC: no telemetry yet.",
+        ],
+        [{ count: 0, errors: 0 }, "1.4.0+58 of notes-api: 0 runs, 0% failed."],
+      ] as const
+      for (const [summary, headline] of cases) {
+        const answer = yield* run(args, () => Response.json({ ...detail, summary: { ...detail.summary, ...summary } }))
+        assert.strictEqual(answer.result._tag, "Success")
+        assert.strictEqual(answer.output.split("\n")[0], headline)
+        assert.notInclude(answer.output, "NaN")
       }
     }),
   )
