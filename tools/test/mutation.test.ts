@@ -156,10 +156,12 @@ describe("mutation commands", () => {
       // An unused helper isn't a test entry point. Its import must not let the long, untested
       // file seed a third shard whose mutants Stryker cannot measure.
       yield* fs.writeFileString(`${root}/tools/src/c.ts`, "export {}\n".repeat(2_000))
-      yield* fs.writeFileString(`${root}/tools/test/unused-helper.ts`, 'import "../src/c.ts"\n')
+      yield* fs.writeFileString(`${root}/tools/test/unused.test.ts-helper.ts`, 'import "../src/c.ts"\n')
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
       assert.strictEqual(
-        yield* spawner.exitCode(ChildProcess.make("git", ["add", "tools/test/unused-helper.ts"], { cwd: root })),
+        yield* spawner.exitCode(
+          ChildProcess.make("git", ["add", "tools/test/unused.test.ts-helper.ts"], { cwd: root }),
+        ),
         0,
       )
       const { result, output } = yield* run(["plan", "--only", " tools,\ttools,, "])
@@ -192,6 +194,36 @@ describe("mutation commands", () => {
         assert.strictEqual(entry.folder, "tools")
         assert.strictEqual(entry.shards, 2)
         assert.isTrue(entry.mutate.split(",").some((file) => file === "src/a.ts" || file === "src/b.ts"))
+      }
+    }).pipe(Effect.provide(BunServices.layer)),
+  )
+
+  it.effect("plans one shard at the line budget and two just above it", () =>
+    Effect.gen(function* () {
+      const { run, root } = yield* workspace()
+      const fs = yield* FileSystem.FileSystem
+      yield* fs.writeFileString(`${root}/tools/src/a.ts`, "export {}\n".repeat(600))
+      yield* fs.writeFileString(`${root}/tools/src/b.ts`, "export {}\n".repeat(599))
+      for (const lines of [1, 2]) {
+        yield* fs.writeFileString(`${root}/tools/src/c.ts`, "export {}\n".repeat(lines))
+        const { result, output } = yield* run(["plan", "--only", "tools"])
+        assert.isTrue(Result.isSuccess(result))
+        const matrix = yield* Schema.decodeEffect(
+          Schema.fromJsonString(
+            Schema.Struct({
+              include: Schema.Array(Schema.Struct({ shard: Schema.Int, shards: Schema.Int, mutate: Schema.String })),
+            }),
+          ),
+        )(output)
+        assert.deepStrictEqual(
+          matrix.include.map(({ shard, shards, mutate }) => ({ shard, shards, mutate })),
+          lines === 1
+            ? [{ shard: 1, shards: 1, mutate: "src/a.ts,src/b.ts,src/c.ts" }]
+            : [
+                { shard: 1, shards: 2, mutate: "src/a.ts" },
+                { shard: 2, shards: 2, mutate: "src/b.ts,src/c.ts" },
+              ],
+        )
       }
     }).pipe(Effect.provide(BunServices.layer)),
   )
