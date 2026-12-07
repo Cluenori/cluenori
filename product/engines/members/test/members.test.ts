@@ -61,15 +61,11 @@ const adaJoins = Effect.gen(function* () {
   return { device, code, joined }
 })
 
-const signInWith = (device: SoftwareAuthenticator) =>
+const signInWith = (device: SoftwareAuthenticator, caller: Caller = iPhoneChrome) =>
   Effect.gen(function* () {
     const members = yield* Members
     const options = yield* members.startSignIn(site)
-    return yield* members.signIn(
-      yield* device.authenticate({ challenge: options.challenge, ...site }),
-      site,
-      iPhoneChrome,
-    )
+    return yield* members.signIn(yield* device.authenticate({ challenge: options.challenge, ...site }), site, caller)
   })
 
 describe("Members", () => {
@@ -244,6 +240,63 @@ describe("Members", () => {
           [ownerId, "owner", 1],
         )
         assert.strictEqual((yield* members.signedIn(signedIn.signIn, macSafari)).access._tag, "Everything")
+      }),
+    ),
+  )
+
+  it.effect("names signed-in browsers by their User-Agent, keeping unknown parts absent", () =>
+    inWorkspace(
+      "browser-names",
+      start,
+      ownerId,
+      Effect.gen(function* () {
+        const members = yield* Members
+        yield* withProjects
+        const { device, joined } = yield* adaJoins
+        const actor: Actor = { _tag: "Member", id: joined.member.id }
+        const cases: ReadonlyArray<readonly [string | undefined, string | undefined]> = [
+          [
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/141.0 Safari/537.36 Edg/141.0",
+            "Edge on Windows",
+          ],
+          [
+            "Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 Chrome/141.0 Mobile Safari/537.36 EdgA/141.0",
+            "Edge on Android",
+          ],
+          [
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 Version/18.6 EdgiOS/141.0 Mobile/15E148 Safari/605.1.15",
+            "Edge on iPhone",
+          ],
+          ["Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/141.0 Safari/537.36 OPR/123.0", "Opera on Linux"],
+          ["Mozilla/5.0 (X11; Linux x86_64; rv:141.0) Gecko/20100101 Firefox/141.0", "Firefox on Linux"],
+          [
+            "Mozilla/5.0 (iPad; CPU OS 18_6 like Mac OS X) AppleWebKit/605.1.15 FxiOS/141.0 Mobile/15E148 Safari/605.1.15",
+            "Firefox on iPad",
+          ],
+          [
+            "Mozilla/5.0 (X11; CrOS x86_64 16093.0.0) AppleWebKit/537.36 Chrome/141.0 Safari/537.36",
+            "Chrome on ChromeOS",
+          ],
+          [
+            "Mozilla/5.0 (iPad; CPU OS 18_6 like Mac OS X) AppleWebKit/605.1.15 Version/18.6 Mobile/15E148 Safari/604.1",
+            "Safari on iPad",
+          ],
+          ["Mozilla/5.0 (compatible; example-client/1.0; Linux)", "Linux"],
+          ["Mozilla/5.0 Firefox/141.0", "Firefox"],
+          ["example-client/1.0", undefined],
+          ["", undefined],
+          [undefined, undefined],
+        ]
+        for (const [userAgent, expected] of cases) {
+          const signedIn = yield* signInWith(device, userAgent === undefined ? {} : { userAgent })
+          const id = SignInId.make(Redacted.value(signedIn.signIn).split(".")[2] ?? "")
+          const listed = yield* members.signIns(actor, id)
+          assert.deepStrictEqual(
+            listed.signIns.filter((each) => each.current).map((each) => each.browser),
+            [expected],
+          )
+          yield* members.signOut(signedIn.signIn)
+        }
       }),
     ),
   )
