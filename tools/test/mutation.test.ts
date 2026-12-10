@@ -279,9 +279,10 @@ describe("mutation commands", () => {
       // instead, so repeating this very run can clear it.
       yield* writeShard(1, reportOf(["Killed", "Killed", "Survived"]))
       const rounded = yield* run(["report", reports, "--only", "tools"])
-      assert.isTrue(Result.isSuccess(rounded.result))
+      // This fixed rounding example may fall below a newly raised floor.
+      assert.strictEqual(Result.isSuccess(rounded.result), toolsFloor <= (2 / 3) * 100)
       assert.strictEqual(rowOf(rounded.output)[4], "66.67%")
-      assert.isTrue(rounded.output.includes("- tools: 66.66"))
+      assert.strictEqual(rounded.output.includes("- tools: 66.66"), toolsFloor < 66.66)
     }).pipe(Effect.provide(BunServices.layer)),
   )
 

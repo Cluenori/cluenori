@@ -29,6 +29,6 @@ export const mutationTargets: ReadonlyArray<MutationTarget> = [
   { folder: "product/modules/analytics", floor: 69.93 },
   { folder: "product/modules/releases", floor: 70.91 },
   { folder: "apps/cli", floor: 60.41 },
-  { folder: "tools", floor: 58.03 },
+  { folder: "tools", floor: 69.8 },
   { folder: "sdks/web", floor: 58.46 },
 ]
