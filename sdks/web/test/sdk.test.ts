@@ -204,7 +204,9 @@ describe("@cluenori/sdk", () => {
     Effect.gen(function* () {
       for (const response of [
         { status: 429, body: '{"_tag":"TooManySignals","retryAfterSeconds":20}' },
+        { status: 429, body: "{}", headers: { "retry-after": "20" } },
         { status: 503, body: "", headers: { "retry-after": "20" } },
+        { status: 503, body: '{"retryAfterSeconds":60}', headers: { "retry-after": "20" } },
       ]) {
         const w = world()
         const cluenori = w.launch()
