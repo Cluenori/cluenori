@@ -280,7 +280,41 @@ describe("GitHub's connection", () => {
     }),
   )
 
-  it.effect("expires a state after an hour", () =>
+  it.effect("keeps only the five newest open connections", () =>
+    Effect.gen(function* () {
+      const pem = yield* privateKeyPem
+      yield* inWorkspace(
+        "open-connections",
+        start,
+        fakeGitHub(pem, []),
+        Effect.gen(function* () {
+          const connection = yield* GitHubConnection
+          const states: Array<string> = []
+          for (let index = 0; index < 6; index += 1) {
+            yield* TestClock.setTime(start + index)
+            const form = yield* connection.startConnecting(owner, everything, deployment, undefined)
+            states.push(stateOf(form.action))
+          }
+          for (const [index, state] of states.entries()) {
+            const connected = yield* connection
+              .finishConnecting(ManifestCode.make("good-code"), state)
+              .pipe(Effect.result)
+            if (index === 0) {
+              assert.strictEqual(connected._tag, "Failure")
+            } else {
+              assert.strictEqual(connected._tag, "Success")
+              if (connected._tag === "Success") {
+                assert.strictEqual(connected.success.slug, "cluenori-example")
+              }
+              yield* connection.disconnect(owner, everything)
+            }
+          }
+        }),
+      )
+    }),
+  )
+
+  it.effect("expires a state at exactly an hour", () =>
     Effect.gen(function* () {
       const pem = yield* privateKeyPem
       yield* inWorkspace(
@@ -290,7 +324,7 @@ describe("GitHub's connection", () => {
         Effect.gen(function* () {
           const connection = yield* GitHubConnection
           const form = yield* connection.startConnecting(owner, everything, deployment, undefined)
-          yield* TestClock.setTime(start + hour + 1)
+          yield* TestClock.setTime(start + hour)
           const late = yield* connection
             .finishConnecting(ManifestCode.make("good-code"), stateOf(form.action))
             .pipe(Effect.flip)
