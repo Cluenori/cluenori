@@ -473,7 +473,8 @@ describe("@cluenori/sdk", () => {
       const cluenori = w.launch()
       const mark = cluenori.begin("editor.export")
       const headers = cluenori.headers({
-        Baggage: "tenant=a,cluenori.feature=old",
+        Baggage:
+          " tenant=a , , cluenori.feature =old, cluenori.origin.component=old-app, cluenori.origin.release=0.0.1+1, region=eu ",
         Authorization: "Bearer app-token",
         "cluenori-release": "0.0.1+1",
       })
@@ -488,14 +489,17 @@ describe("@cluenori/sdk", () => {
       ])
       assert.strictEqual(headers["Cluenori-Release"], "1.4.0+52")
       assert.match(headers["traceparent"] ?? "", /^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/)
+      assert.notMatch(headers["traceparent"] ?? "", /^00-0{32}-/)
+      assert.notMatch(headers["traceparent"] ?? "", /-0{16}-01$/)
       assert.strictEqual(
         headers["baggage"],
-        "tenant=a,cluenori.feature=editor.export,cluenori.origin.component=notes-web,cluenori.origin.release=1.4.0+52",
+        "tenant=a,region=eu,cluenori.feature=editor.export,cluenori.origin.component=notes-web,cluenori.origin.release=1.4.0+52",
       )
       const traced = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
       const kept = cluenori.headers({ Traceparent: traced, "content-type": "application/json" })
       assert.deepStrictEqual([kept["Traceparent"], kept["traceparent"]], [traced, undefined])
       assert.strictEqual(kept["content-type"], "application/json")
+      assert.strictEqual(kept["baggage"], "cluenori.origin.component=notes-web,cluenori.origin.release=1.4.0+52")
       yield* Effect.void
     }),
   )
