@@ -18,7 +18,7 @@ export interface MutationTarget {
 export const mutationTargets: ReadonlyArray<MutationTarget> = [
   { folder: "product/foundation", floor: 72.77 },
   { folder: "product/engines/feeds", floor: 66.66 },
-  { folder: "product/engines/github-app", floor: 58.53 },
+  { folder: "product/engines/github-app", floor: 59.34 },
   { folder: "product/engines/incidents", floor: 67.62 },
   { folder: "product/engines/members", floor: 61.6 },
   { folder: "product/engines/notifications", floor: 76.47 },
