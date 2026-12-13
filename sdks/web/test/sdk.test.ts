@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Deferred, Effect, Schema } from "effect"
+import { vi } from "vitest"
 
 import { makeEngine } from "../src/engine.ts"
 import type { AppEvents, Cluenori, KeptStore, Runtime } from "../src/index.ts"
@@ -473,7 +474,8 @@ describe("@cluenori/sdk", () => {
       const cluenori = w.launch()
       const mark = cluenori.begin("editor.export")
       const headers = cluenori.headers({
-        Baggage: "tenant=a,cluenori.feature=old",
+        Baggage:
+          " tenant=a , , cluenori.feature =old, cluenori.origin.component=old-app, cluenori.origin.release=0.0.1+1, region=eu ",
         Authorization: "Bearer app-token",
         "cluenori-release": "0.0.1+1",
       })
@@ -490,15 +492,41 @@ describe("@cluenori/sdk", () => {
       assert.match(headers["traceparent"] ?? "", /^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/)
       assert.strictEqual(
         headers["baggage"],
-        "tenant=a,cluenori.feature=editor.export,cluenori.origin.component=notes-web,cluenori.origin.release=1.4.0+52",
+        "tenant=a,region=eu,cluenori.feature=editor.export,cluenori.origin.component=notes-web,cluenori.origin.release=1.4.0+52",
       )
       const traced = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
       const kept = cluenori.headers({ Traceparent: traced, "content-type": "application/json" })
       assert.deepStrictEqual([kept["Traceparent"], kept["traceparent"]], [traced, undefined])
       assert.strictEqual(kept["content-type"], "application/json")
+      assert.strictEqual(kept["baggage"], "cluenori.origin.component=notes-web,cluenori.origin.release=1.4.0+52")
       yield* Effect.void
     }),
   )
+
+  it("request traces preserve random bytes and repair only all-zero IDs", () => {
+    const cluenori = world().launch()
+    const random = vi.spyOn(globalThis.crypto, "getRandomValues")
+    try {
+      for (const [bytes, expected] of [
+        [new Uint8Array(24), "00-00000000000000000000000000000001-0000000000000001-01"],
+        [
+          Uint8Array.from({ length: 24 }, (_, index) => index % 16),
+          "00-000102030405060708090a0b0c0d0e0f-0001020304050607-01",
+        ],
+        [new Uint8Array(24).fill(0xab), "00-abababababababababababababababab-abababababababab-01"],
+      ] as const) {
+        random.mockImplementation((array) => {
+          if (array instanceof Uint8Array) {
+            array.set(bytes)
+          }
+          return array
+        })
+        assert.strictEqual(cluenori.headers()["traceparent"], expected)
+      }
+    } finally {
+      random.mockRestore()
+    }
+  })
 
   it.effect("names are accepted only within the same limits for screens, events and timings", () =>
     Effect.gen(function* () {
