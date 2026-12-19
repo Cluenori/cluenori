@@ -1,4 +1,4 @@
-# What last night's mutation testing found
+# What mutation testing found
 
 Mutation testing (`.github/workflows/mutation.yml`) made small bugs in Cluenori's packages, one at a
 time, and ran their tests. Its results are attached:
@@ -12,12 +12,10 @@ handling" and "Strict support", decide what each survivor deserves.
 
 ## What to do
 
-Work in bounded, well-verified slices, not an obligation to solve all survivors tonight. Prioritize
-the lowest scores and aim to finish the analysis, follow-up verification and closure by
-04:00–05:00 Europe/Warsaw (CET in winter, CEST in summer). Reserve time for CI and targeted mutation
-runs before starting another package. This is a planning target, never permission to skip proof or
-land failing work. If the handoff is late or a run is slow, finish the safe slice and explicitly
-defer the rest; do not silently leave a running job or unfinished branch as completed work.
+Work in bounded, well-verified slices, not an obligation to solve all survivors in one run.
+Prioritize the lowest scores. Reserve time for CI and targeted mutation runs before starting another
+package; never skip proof or land failing work to finish sooner. If a run is slow, finish the safe
+slice and explicitly defer the rest; do not silently leave a running job or unfinished branch as completed work.
 
 1. **Raise the floors** in `tools/src/mutation-targets.ts` to the scores `scores.md` lists, where
    they are higher. A floor only rises.
@@ -37,8 +35,8 @@ defer the rest; do not silently leave a running job or unfinished branch as comp
    has the scores, and its `mutation-results` artifact the survivors
    (`gh run download <run> -n mutation-results`).
 4. **Land each package's work on main** as its own commit, with its proof, as `AGENTS.md` says,
-   once its checks and its mutation run pass. Before pushing, `git pull --rebase`: an earlier
-   night's orb may be landing too.
+   once its checks and its mutation run pass. Before pushing, `git pull --rebase`: another
+   orb may be landing too.
 
 Stop after the packages you can finish well. Unexamined survivors are deferred, not equivalent or
 solved. A verified partial improvement is a useful outcome; do not claim the whole campaign is

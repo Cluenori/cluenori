@@ -1,9 +1,9 @@
 # Mutation testing (AGENTS.md, section 10): Stryker makes small bugs in a package's code, one at a
-# time, and its tests must catch each. Every night main has moved, for every package in
-# tools/src/mutation-targets.ts, and handed to an Amp orb that gives each survivor a verdict
-# (.github/prompts/mutation-testing.md). By hand, for some packages, on any branch:
+# time, and its tests must catch each. It runs only by hand, on any branch, for every package in
+# tools/src/mutation-targets.ts or some of them:
 # `gh workflow run mutation.yml --ref <branch> -f folders=<folder>,<folder>`; orbs measure their work
-# this way, never in the orb. Each package is split into shards of about 1,200 lines, each with a
+# this way, never in the orb. With `-f amp=true`, its results go to an Amp orb that gives each
+# survivor a verdict (.github/prompts/mutation-testing.md). Each package is split into shards of about 1,200 lines, each with a
 # file its tests load (mutation-shards.ts), one job each, sized to finish well inside the 6 hours
 # GitHub gives a job: the first run's longest shard took 83 minutes, and the whole run 2 hours; the
 # last job scores each package from its shards and fails when one is under its floor. The run's
@@ -12,13 +12,6 @@
 name: Mutation testing
 
 on:
-  schedule:
-    # Start the previous evening: GitHub cron is UTC, so 17:17 is 18:17 in Warsaw (CET)
-    # or 19:17 (CEST). Allow ~2 hours to mutate and ~80 minutes for Amp's follow-up.
-    # Recent scheduled runs started 5–6 hours late; even with a 6-hour delay this budget
-    # finishes around 03:37 CET / 04:37 CEST. Aim to be ready by 04:00–05:00 Warsaw,
-    # not to start Amp then. GitHub scheduling/queues and longer work can still overrun.
-    - cron: "17 17 * * *"
   workflow_dispatch:
     inputs:
       folders:
@@ -26,14 +19,12 @@ on:
         type: string
         default: ""
       amp:
-        description: "Hand the results to an Amp orb, as the nightly run does"
+        description: "Hand the results to an Amp orb"
         type: boolean
         default: false
 
 permissions:
   contents: read
-  # To see whether a run already measured this commit.
-  actions: read
 
 # One run at a time; one started meanwhile waits.
 concurrency:
@@ -49,7 +40,6 @@ jobs:
     timeout-minutes: 15
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
-      measure: ${{ steps.plan.outputs.measure }}
     steps:
       - name: Get the commit
         run: |
@@ -61,29 +51,15 @@ jobs:
       - uses: ./.github/actions/install-nix
 
       # The shards' install scripts make what type checks and the dashboard's tests need, not these.
-      # A night main hasn't moved measures nothing: the same commit has the same scores. Only nightly
-      # runs count, as a run by hand may have measured some packages only.
       - name: Plan the shards
         id: plan
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          measured=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow mutation.yml --commit "$GITHUB_SHA" \
-            --event schedule --status completed --json conclusion \
-            --jq '[.[] | select(.conclusion != "cancelled")] | length')
-          if [ "$GITHUB_EVENT_NAME" = schedule ] && [ "$measured" != 0 ]; then
-            echo "measure=false" >> "$GITHUB_OUTPUT"
-            echo "${GITHUB_SHA::7} was measured already; main hasn't moved since." | tee -a "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
           ./dev bun install --frozen-lockfile --ignore-scripts
-          echo "measure=true" >> "$GITHUB_OUTPUT"
           echo "matrix=$(./dev bun tools/src/main.ts mutation plan ${FOLDERS:+--only "$FOLDERS"})" >> "$GITHUB_OUTPUT"
 
   shard:
     needs: plan
-    if: ${{ needs.plan.outputs.measure == 'true' }}
     name: ${{ matrix.folder }} ${{ matrix.shard }}/${{ matrix.shards }}
     runs-on: ubuntu-24.04
     # Stops a shard well before GitHub's 6 hours would, so it fails as ours, with time to spare.
@@ -134,7 +110,7 @@ jobs:
   report:
     needs: [plan, shard]
     # Scores even when a shard failed, to say which; a package missing one has no score.
-    if: ${{ !cancelled() && needs.plan.outputs.measure == 'true' }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -179,10 +155,10 @@ jobs:
           retention-days: 30
 
       # The orb works on the project's main, signed in as the owner of AMP_API_KEY, an access token
-      # from Amp's settings (sgamp_…). Only the nightly run, or one asked to, starts one, so an orb
-      # that measures its own work doesn't start another.
+      # from Amp's settings (sgamp_…). Only a run asked to starts one, so an orb that measures
+      # its own work doesn't start another.
       - name: Hand the results to Amp
-        if: ${{ !cancelled() && (github.event_name == 'schedule' || inputs.amp) }}
+        if: ${{ !cancelled() && (inputs.amp) }}
         env:
           AMP_API_KEY: ${{ secrets.AMP_API_KEY }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
